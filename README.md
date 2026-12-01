@@ -8,7 +8,7 @@ Images de développement et de CI communes aux projets : une par architecture, b
 | `ghcr.io/mipac/devimages:arm64-ubuntu24.04-armpl26.07.0-cuda12.9` | Ubuntu 24.04, ARM PL 26.07.0, CUDA 12.9 (sbsa : Grace, DGX Spark) |
 
 Étiquette : `<arch>-ubuntu<v>-<mkl|armpl><v>-cuda<v>`, toutes les versions dedans : une étiquette ne change jamais
-de contenu (hors outils de développement). Paquet privé : `docker login ghcr.io` (jeton `read:packages`) pour tirer.
+de contenu (hors outils de développement et paquets Python, aux versions libres). Paquet privé : `docker login ghcr.io` (jeton `read:packages`) pour tirer.
 
 ## Contenu
 
@@ -21,6 +21,10 @@ de contenu (hors outils de développement). Paquet privé : `docker login ghcr.i
   cuSOLVER (+ cuSPARSE, nvJitLink requis par cuSOLVER). Sans pilote (le NVIDIA Container Toolkit apporte celui de
   l'hôte), sans bibliothèques statiques sauf `cudart` / `cudadevrt`. `/usr/local/cuda/bin` dans le `PATH`.
 - `install/dev_tools.sh` : GoogleTest, fmt, gcovr, clang-format, gh.
+- `install/python.sh` : `python3-venv`, `python3-pip`, et un venv `/opt/venv` en tête du `PATH` (`python3`, `pip`
+  sont ceux du venv) avec numpy, scipy, matplotlib, pytest, ruff, setuptools. Versions libres : les dernières de
+  PyPI à la construction. Le venv appartient à `vscode` : `pip install` sans sudo dans les devcontainers. Un projet
+  s'y installe sans réseau si ses dépendances sont déjà là : `pip install --no-build-isolation -e .`.
 
 Liaison dynamique uniquement (MKL : `MKL_LINK dynamic` ; CUDA : `CUDA::cublas`, pas `cublas_static`).
 

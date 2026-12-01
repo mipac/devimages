@@ -4,8 +4,8 @@
 # <arch>-ubuntu<version>-<mkl|armpl><version>-cuda<version> (versions.sh). Les scripts install/*.sh sont la seule
 # source de vérité des dépendances et de leurs dépôts apt (clés téléchargées à l'installation, pas versionnées : elles
 # expirent ou changent).
-# Une couche par script, de la plus stable à la plus changeante ; les outils de développement (couche qui change le
-# plus) en dernier, pour ne pas reconstruire les bibliothèques ni CUDA quand ils changent.
+# Une couche par script, de la plus stable à la plus changeante ; les outils de développement et Python (couches qui
+# changent le plus) en dernier, pour ne pas reconstruire les bibliothèques ni CUDA quand ils changent.
 # Base Ubuntu nue (pas l'image devcontainers de Microsoft : ~0,6 Go d'outils inutiles en CI) ; le confort des
 # devcontainers (zsh...) est ajouté par leurs features, sur le poste seulement.
 ARG UBUNTU_VERSION=24.04
@@ -38,3 +38,10 @@ ENV PATH=/usr/local/cuda/bin:${PATH}
 # Outils de développement : GoogleTest, fmt, gcovr, clang-format, gh.
 COPY install/dev_tools.sh /tmp/devimages/install/
 RUN bash /tmp/devimages/install/dev_tools.sh && rm -rf /var/lib/apt/lists/* /tmp/devimages
+
+# Python : venv /opt/venv (numpy, scipy, matplotlib, pytest, ruff), versions libres ; en dernier, c'est la couche qui
+# change le plus (nouvelles versions à chaque construction). /opt/venv/bin en tête du PATH : python3 et pip sont
+# ceux du venv.
+COPY install/python.sh /tmp/devimages/install/
+RUN bash /tmp/devimages/install/python.sh && rm -rf /var/lib/apt/lists/* /tmp/devimages
+ENV PATH=/opt/venv/bin:${PATH}
