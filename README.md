@@ -47,6 +47,11 @@ gh auth token | docker login ghcr.io -u mipac --password-stdin   # jeton avec wr
 ./image.sh build amd64 --push        # sur Mac : sous Rosetta, ~10 min
 ```
 
+Sur GitHub (runners natifs amd64 et arm64, pas d'émulation) : workflow `image` (`.github/workflows/image.yml`),
+lancé par un push sur `main` qui touche l'image, ou à la main (Actions > image > Run workflow). Il publie avec le
+jeton du workflow : le paquet `devimages` doit donner l'accès en écriture au dépôt `devimages` (Package settings >
+Manage Actions access, rôle Write). Ensuite, retirer l'image sur la machine des runners Forgejo (`docker pull`).
+
 ## Changer une version
 
 1. Modifier `versions.sh` (MKL, ARM PL, CUDA, Ubuntu).
