@@ -51,3 +51,7 @@ RUN bash /tmp/devimages/install/gui.sh && rm -rf /var/lib/apt/lists/* /tmp/devim
 COPY install/python.sh /tmp/devimages/install/
 RUN bash /tmp/devimages/install/python.sh && rm -rf /var/lib/apt/lists/* /tmp/devimages
 ENV PATH=/opt/venv/bin:${PATH}
+
+# Session graphique et SSH (bin/devimages-session) : lancée par run.sh et par le postStartCommand des devcontainers.
+# Après Python : un petit script qui peut changer souvent, sans reconstruire le venv.
+COPY bin/devimages-session /usr/local/bin/

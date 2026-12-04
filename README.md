@@ -16,6 +16,9 @@ de contenu (hors outils de développement et paquets Python, aux versions libres
 |---|---|
 | `./image.sh build <arch> [--push]` | Construit l'image d'une architecture (`tag` : affiche son étiquette). |
 | `./run.sh <arch> [commande...]` | Lance l'image sur le poste : shell (ou la commande), dossier courant sur `/src`, affichage, son, micro, SSH. |
+| `.devcontainer/<arch>/` | La même chose en devcontainer (VS Code : « Reopen in Container », choisir l'architecture). |
+| `./attach.sh [port]` | Sur le Mac : fenêtres et son d'un container lancé (devcontainer ; `run.sh` l'appelle lui-même). |
+| `bin/devimages-session` | Dans l'image : démarre Xpra et sshd (appelé par `run.sh` et par le devcontainer). |
 | `versions.sh` | Versions épinglées, lues par les autres scripts. |
 | `install/*.sh` | Une couche de l'image chacun, exécutés par le `Dockerfile` (pas à lancer à la main). |
 
@@ -101,11 +104,19 @@ Vérifier : `glxinfo -B` (renderer `llvmpipe` sur Mac, le GPU sur Linux), `glxge
 
 Electron dans le container : `--no-sandbox` (pas de namespaces utilisateur dans Docker), et `--disable-gpu` sur Mac.
 
+## Devcontainers
+
+`.devcontainer/arm64/` et `.devcontainer/amd64/` : l'image avec affichage, son, micro et SSH, comme `run.sh`. Le
+container démarre Xpra et sshd (`postStartCommand` : `devimages-session --daemon`) ; sur le Mac, une fois le
+container ouvert, `./attach.sh 14500` (arm64) ou `./attach.sh 14501` (amd64) affiche les fenêtres et le son, et ferme
+le client quand VS Code arrête le container. SSH : `ssh -p 2223` (arm64) ou `2224` (amd64) `vscode@127.0.0.1`. Pour un
+autre projet : copier le dossier de l'architecture dans son `.devcontainer/`.
+
 ## Changer une version
 
 1. Modifier `versions.sh` (MKL, ARM PL, CUDA, Ubuntu).
 2. `./image.sh build <arch> --push` pour les deux architectures : nouvelle étiquette, l'ancienne reste.
-3. Reporter l'étiquette dans les projets (devcontainers, CI).
+3. Reporter l'étiquette dans `.devcontainer/<arch>/devcontainer.json` et dans les projets (devcontainers, CI).
 
 ## Limites connues
 

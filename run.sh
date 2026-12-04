@@ -5,7 +5,8 @@
 #   Mac (Colima) : le container démarre un serveur Xpra (écran virtuel :100, OpenGL 4.5 en logiciel par Mesa
 #     llvmpipe, son par son propre PulseAudio) ; le client Xpra du Mac (brew install --cask xpra) affiche chaque
 #     fenêtre comme une fenêtre macOS. Sans client installé : client HTML5 ouvert dans le navigateur. Port publié sur
-#     127.0.0.1 seulement (XPRA_PORT, 14500 par défaut ; un port par container lancé en même temps).
+#     127.0.0.1 seulement (XPRA_PORT, 14500 par défaut ; un port par container lancé en même temps). Côté container :
+#     devimages-session (bin/), côté Mac : attach.sh, communs avec les devcontainers (.devcontainer/).
 #     Serveur SSH dans le container (utilisateur vscode, clés seulement : ~/.ssh/authorized_keys de l'hôte), publié
 #     sur 127.0.0.1 (SSH_PORT, 2223 par défaut ; off : ni sshd ni ~/.ssh) ; depuis le tailnet : tailscale serve.
 #     ~/.ssh de l'hôte monté en lecture seule (clés et config pour git/ssh depuis le container). Clés d'hôte de sshd
@@ -39,53 +40,34 @@ case $(uname -s) in
   Darwin)
     port=${XPRA_PORT:-14500}
     name=devimages-$arch-$port
-    client_pid=""
-    # Arrêt : container d'abord (le client, lancé avec --reconnect=no, se ferme alors de lui-même), puis le client
-    # et ses sous-processus audio (son, micro) s'il est encore là : le client macOS 6.5 ignore SIGTERM.
+    attach_pid=""
+    # Arrêt : container (serveur Xpra) puis attach.sh, qui ferme le client du Mac et ses processus de son et de micro.
     cleanup()
     {
-      local kids=""
-      if [ -n "$client_pid" ]; then kids=$(pgrep -P "$client_pid" | tr '\n' ' ' || true); fi
       docker rm -f "$name" > /dev/null 2>&1 || true
-      if [ -n "$client_pid" ]; then
-        for _ in 1 2 3 4 5 6; do
-          if ! kill -0 "$client_pid" 2> /dev/null; then break; fi
-          sleep 0.5
-        done
-        kill -KILL "$client_pid" $kids 2> /dev/null || true
+      if [ -n "$attach_pid" ]; then
+        kill "$attach_pid" 2> /dev/null || true
+        wait "$attach_pid" 2> /dev/null || true
       fi
     }
     trap cleanup EXIT
-    # SSH : port publié, ~/.ssh de l'hôte (lecture seule), clés d'hôte de sshd persistantes dans ~/.config.
+    # SSH : port publié, ~/.ssh de l'hôte (lecture seule), clés d'hôte de sshd persistantes dans ~/.config (le
+    # montage de /etc/ssh/devimages fait démarrer sshd par devimages-session).
     ssh_port=${SSH_PORT:-2223}
     ssh_args=()
     if [ "$ssh_port" != off ]; then
       keydir=${XDG_CONFIG_HOME:-$HOME/.config}/devimages/ssh
       mkdir -p "$keydir"
       chmod 700 "$keydir"
-      ssh_args=(-p "127.0.0.1:$ssh_port:22" -v "$keydir:/etc/ssh/devimages" -e DEVIMAGES_SSHD=1)
+      ssh_args=(-p "127.0.0.1:$ssh_port:22" -v "$keydir:/etc/ssh/devimages")
       if [ -d "$HOME/.ssh" ]; then ssh_args+=(-v "$HOME/.ssh:/home/vscode/.ssh:ro"); fi
     fi
-    # Serveur Xpra, processus principal du container. XDG_RUNTIME_DIR : sockets de Xpra et de son PulseAudio.
-    # sshd (si SSH_PORT != off) : clé d'hôte créée au premier lancement, lancé par sudo, sessions avec l'environnement
-    # du container (PATH avec CUDA, affichage :100, son de Xpra).
-    # --seccomp sans le fil parse : Xpra 7.0 y lance le décodeur du micro, que son filtre bloque (micro muet).
+    # devimages-session (processus principal) : serveur Xpra, et sshd si les clés d'hôte sont montées.
     docker run -d --name "$name" --platform "linux/$arch" \
       -p "127.0.0.1:$port:14500" ${ssh_args[@]+"${ssh_args[@]}"} \
       -v "$workdir:/src" -w /src \
       --user 1000:1000 -e XDG_RUNTIME_DIR=/tmp/xdg-1000 --shm-size=1g \
-      "$image" \
-      bash -c 'mkdir -p -m 700 "$XDG_RUNTIME_DIR"
-        if [ -n "${DEVIMAGES_SSHD:-}" ]; then
-          k=/etc/ssh/devimages/ssh_host_ed25519_key
-          [ -f "$k" ] || ssh-keygen -q -t ed25519 -N "" -C devimages -f "$k"
-          sudo mkdir -p /run/sshd
-          sudo /usr/sbin/sshd -h "$k" -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no \
-            -o "SetEnv PATH=$PATH DISPLAY=:100 XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR PULSE_SERVER=unix:$XDG_RUNTIME_DIR/pulse/native"
-        fi
-        exec xpra start :100 --daemon=no \
-        --bind-tcp=0.0.0.0:14500 --html=on --mdns=no --ssh-upgrade=no --seccomp=decode,rfb,menu --notifications=no --webcam=no --systemd-run=no \
-        --pulseaudio=yes --speaker=on --microphone=off' > /dev/null
+      "$image" devimages-session > /dev/null
     # Attente du serveur (sa page HTML5 répond).
     ready=0
     for _ in $(seq 60); do
@@ -100,24 +82,11 @@ case $(uname -s) in
       docker logs --tail 30 "$name" >&2 || true
       exit 1
     fi
-    # Client Xpra du Mac s'il est installé, sinon client HTML5 dans le navigateur.
-    client=$(command -v xpra || true)
-    for c in /Applications/Xpra.app/Contents/Helpers/Xpra /Applications/Xpra.app/Contents/MacOS/Xpra; do
-      if [ -z "$client" ] && [ -x "$c" ]; then client=$c; fi
-    done
-    if [ -n "$client" ]; then
-      "$client" attach "tcp://127.0.0.1:$port/" --reconnect=no --microphone="${XPRA_MIC:-off}" > "${TMPDIR:-/tmp}/xpra-client-$port.log" 2>&1 &
-      client_pid=$!
-      disown "$client_pid" # pas de « Terminated » quand cleanup l'arrête
-    else
-      echo "run.sh : client Xpra absent (brew install --cask xpra) : client HTML5 dans le navigateur" >&2
-      open "http://127.0.0.1:$port/"
-    fi
-    # Commande dans le container : écran :100, son vers le PulseAudio de Xpra (socket trouvé à son démarrage).
-    docker exec $tty -e DISPLAY=:100 "$name" bash -c \
-      's=$(find "$XDG_RUNTIME_DIR" -type s -name native -path "*pulse*" 2> /dev/null | head -n 1)
-       if [ -n "$s" ]; then export PULSE_SERVER=unix:$s; fi
-       exec "$@"' gui "$@"
+    # Client du Mac, surveillé par attach.sh.
+    "$here/attach.sh" "$port" &
+    attach_pid=$!
+    # Commande dans le container : écran :100, son et micro par le PulseAudio de Xpra.
+    docker exec $tty -e DISPLAY=:100 -e PULSE_SERVER=unix:/tmp/xdg-1000/pulse/native "$name" "$@"
     ;;
   Linux)
     args=(--rm --platform "linux/$arch" -v "$workdir:/src" -w /src --user "$(id -u):$(id -g)" --shm-size=1g)

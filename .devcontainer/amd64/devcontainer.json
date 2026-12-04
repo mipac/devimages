@@ -1,0 +1,36 @@
+// Devcontainer amd64 : image de devimages avec affichage, son, micro (Xpra) et SSH.
+// Étiquette à reporter ici quand versions.sh change (./image.sh tag amd64).
+// Sur le poste, une fois le container démarré : ./attach.sh 14501 (fenêtres et son ; ferme le client quand le container
+// s'arrête). SSH : ssh -p 2224 vscode@127.0.0.1 (clés de ~/.ssh/authorized_keys ; depuis le tailnet :
+// tailscale serve --bg --tcp 2224 tcp://127.0.0.1:2224). Ports différents en arm64 et amd64 : les deux peuvent tourner
+// en même temps, et à côté de run.sh si celui-ci a d'autres ports (XPRA_PORT, SSH_PORT).
+{
+  "name": "devimages amd64",
+  "image": "ghcr.io/mipac/devimages:amd64-ubuntu24.04-mkl2026.2-cuda12.9",
+  "runArgs": [
+    "--platform=linux/amd64",
+    "--shm-size=1g",
+    "--publish=127.0.0.1:14501:14500",
+    "--publish=127.0.0.1:2224:22"
+  ],
+  "containerUser": "vscode",
+  "remoteUser": "vscode",
+  "containerEnv": {
+    "XDG_RUNTIME_DIR": "/tmp/xdg-1000",
+    "DISPLAY": ":100",
+    "PULSE_SERVER": "unix:/tmp/xdg-1000/pulse/native"
+  },
+  // Clés d'hôte de sshd persistantes (même identité qu'avec run.sh) ; ~/.ssh en lecture seule (git, ssh).
+  "initializeCommand": "mkdir -p \"$HOME/.config/devimages/ssh\" && chmod 700 \"$HOME/.config/devimages/ssh\"",
+  "mounts": [
+    "source=${localEnv:HOME}/.config/devimages/ssh,target=/etc/ssh/devimages,type=bind",
+    "source=${localEnv:HOME}/.ssh,target=/home/vscode/.ssh,type=bind,readonly"
+  ],
+  // Serveur Xpra et sshd, à chaque démarrage du container ; ils s'arrêtent avec lui.
+  "postStartCommand": "devimages-session --daemon",
+  // Ports déjà publiés (runArgs) : pas de redirection en plus par VS Code.
+  "portsAttributes": {
+    "14500": { "onAutoForward": "ignore" },
+    "22": { "onAutoForward": "ignore" }
+  }
+}

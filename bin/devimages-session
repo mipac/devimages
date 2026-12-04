@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Dans le container (copié dans /usr/local/bin par le Dockerfile) : démarre la session graphique et SSH.
+#   devimages-session            au premier plan : processus principal du container (run.sh)
+#   devimages-session --daemon   en arrière-plan, rend la main quand Xpra répond (postStartCommand d'un devcontainer)
+# - Xpra : écran virtuel :100, port 14500 du container (client Xpra du poste : attach.sh, ou HTML5), son et micro par
+#   son propre PulseAudio (socket $XDG_RUNTIME_DIR/pulse/native).
+# - sshd sur le port 22 du container, si /etc/ssh/devimages est monté (clés d'hôte persistantes, créées au premier
+#   lancement) : utilisateur vscode, clés seulement ; sessions avec PATH, DISPLAY et le son.
+# Journal en arrière-plan : $XDG_RUNTIME_DIR/devimages-session.log.
+set -euo pipefail
+export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/tmp/xdg-$(id -u)}
+mkdir -p -m 700 "$XDG_RUNTIME_DIR"
+pulse=unix:$XDG_RUNTIME_DIR/pulse/native
+log=$XDG_RUNTIME_DIR/devimages-session.log
+
+if [ -d /etc/ssh/devimages ] && ! pgrep -x sshd > /dev/null; then
+  key=/etc/ssh/devimages/ssh_host_ed25519_key
+  if [ ! -f "$key" ]; then ssh-keygen -q -t ed25519 -N "" -C devimages -f "$key"; fi
+  sudo mkdir -p /run/sshd
+  sudo /usr/sbin/sshd -h "$key" -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no \
+    -o "SetEnv PATH=$PATH DISPLAY=:100 XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR PULSE_SERVER=$pulse"
+fi
+
+# --seccomp sans le fil parse : Xpra 7.0 y lance le décodeur du micro, que son filtre bloque (micro muet).
+# Micro « off » : disponible, allumé par le client (menu Xpra, ou XPRA_MIC=on pour attach.sh).
+xpra_args=(start :100 --daemon=no --bind-tcp=0.0.0.0:14500 --html=on --mdns=no --ssh-upgrade=no
+  --seccomp=decode,rfb,menu --notifications=no --webcam=no --systemd-run=no
+  --pulseaudio=yes --speaker=on --microphone=off)
+
+# PULSE_SERVER (devcontainer : containerEnv) désigne le PulseAudio que Xpra va lancer : défini pour Xpra, il
+# empêcherait ce lancement (« User-configured server ..., refusing to start »).
+unset PULSE_SERVER
+# Socket de ce PulseAudio : son chemin dépend du lancement ($XDG_RUNTIME_DIR/pulse ou $XDG_RUNTIME_DIR/xpra/100/pulse) ;
+# lien au chemin fixe que désigne PULSE_SERVER (run.sh, devcontainer, sessions SSH).
+(
+  for _ in $(seq 60); do
+    s=$(find "$XDG_RUNTIME_DIR" -type s -name native -path "*pulse*" 2> /dev/null | head -n 1)
+    if [ -n "$s" ]; then
+      if [ "$s" != "$XDG_RUNTIME_DIR/pulse/native" ]; then
+        mkdir -p -m 700 "$XDG_RUNTIME_DIR/pulse"
+        ln -sf "$s" "$XDG_RUNTIME_DIR/pulse/native"
+      fi
+      exit 0
+    fi
+    sleep 0.5
+  done
+) > /dev/null 2>&1 < /dev/null &
+if [ "${1:-}" != --daemon ]; then exec xpra "${xpra_args[@]}"; fi
+if pgrep -f "xpra start :100" > /dev/null; then exit 0; fi
+setsid nohup xpra "${xpra_args[@]}" > "$log" 2>&1 < /dev/null &
+for _ in $(seq 60); do
+  if curl -fs -o /dev/null http://127.0.0.1:14500/; then exit 0; fi
+  sleep 0.5
+done
+echo "devimages-session : Xpra ne répond pas ; fin de $log :" >&2
+tail -n 30 "$log" >&2
+exit 1
