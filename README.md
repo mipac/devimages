@@ -10,6 +10,15 @@ Images de développement et de CI communes aux projets : une par architecture, b
 Étiquette : `<arch>-ubuntu<v>-<mkl|armpl><v>-cuda<v>`, toutes les versions dedans : une étiquette ne change jamais
 de contenu (hors outils de développement et paquets Python, aux versions libres). Paquet privé : `docker login ghcr.io` (jeton `read:packages`) pour tirer.
 
+## Scripts
+
+| Script | Rôle |
+|---|---|
+| `./image.sh build <arch> [--push]` | Construit l'image d'une architecture (`tag` : affiche son étiquette). |
+| `./run.sh <arch> [commande...]` | Lance l'image sur le poste : shell (ou la commande), dossier courant sur `/src`, affichage, son, micro, SSH. |
+| `versions.sh` | Versions épinglées, lues par les autres scripts. |
+| `install/*.sh` | Une couche de l'image chacun, exécutés par le `Dockerfile` (pas à lancer à la main). |
+
 ## Contenu
 
 - Base `ubuntu` nue : build-essential, cmake, python3, git, curl, sudo, nodejs (actions de la CI Forgejo) ;
@@ -20,7 +29,11 @@ de contenu (hors outils de développement et paquets Python, aux versions libres
 - `install/cuda.sh` : dépôt apt de NVIDIA (`x86_64` / `sbsa`), paquets séparés : nvcc, cudart, cuBLAS, cuFFT,
   cuSOLVER (+ cuSPARSE, nvJitLink requis par cuSOLVER). Sans pilote (le NVIDIA Container Toolkit apporte celui de
   l'hôte), sans bibliothèques statiques sauf `cudart` / `cudadevrt`. `/usr/local/cuda/bin` dans le `PATH`.
-- `install/dev_tools.sh` : GoogleTest, fmt, gcovr, clang-format, gh.
+- `install/dev_tools.sh` : GoogleTest, fmt, gcovr, clang-format, gh, client et serveur OpenSSH (sshd non lancé,
+  sans clés d'hôte dans l'image : `sudo ssh-keygen -A && sudo mkdir -p /run/sshd && sudo /usr/sbin/sshd`).
+- `install/gui.sh` (sert seulement avec `run.sh`, ne lance rien en CI) : Xpra (dépôt
+  xpra.org), Xvfb, Mesa (llvmpipe) et libglvnd, PulseAudio (client, serveur, ALSA redirigé vers Pulse),
+  bibliothèques d'exécution Qt et Electron. Voir « Affichage et son ».
 - `install/python.sh` : `python3-venv`, `python3-pip`, et un venv `/opt/venv` en tête du `PATH` (`python3`, `pip`
   sont ceux du venv) avec numpy, scipy, matplotlib, pytest, ruff, setuptools. Versions libres : les dernières de
   PyPI à la construction. Le venv appartient à `vscode` : `pip install` sans sudo dans les devcontainers. Un projet
@@ -51,6 +64,42 @@ Sur GitHub (runners natifs amd64 et arm64, pas d'émulation) : workflow `image` 
 lancé par un push sur `main` qui touche l'image, ou à la main (Actions > image > Run workflow). Il publie avec le
 jeton du workflow : le paquet `devimages` doit donner l'accès en écriture au dépôt `devimages` (Package settings >
 Manage Actions access, rôle Write). Ensuite, retirer l'image sur la machine des runners Forgejo (`docker pull`).
+
+## Affichage et son
+
+`run.sh` lance l'image avec le dossier courant monté sur `/src` ; les fenêtres et le son des applis lancées
+dedans (Python, Qt, Electron, ImGui...) arrivent sur le poste :
+
+```sh
+cd ~/devprojects/CODA && ~/devprojects/devimages/run.sh arm64          # shell dans le container
+~/devprojects/devimages/run.sh arm64 python3 mon_script.py              # ou une commande directement
+```
+
+- **Mac (Colima)** : le container démarre un serveur Xpra (écran virtuel `:100`). Le rendu OpenGL se fait dans le
+  container, en logiciel (Mesa llvmpipe, OpenGL 4.5) : aucune commande OpenGL ne traverse vers macOS (le GLX
+  indirect de XQuartz ne marche plus). Le client Xpra du Mac (`brew install --cask xpra`) affiche chaque fenêtre
+  comme une fenêtre macOS ; sans lui, `run.sh` ouvre le client HTML5 dans le navigateur. Le son passe par Xpra
+  (latence de quelques centaines de ms, compressé : pour écouter, pas pour mesurer). Port publié sur `127.0.0.1`
+  seulement (`XPRA_PORT`, 14500 par défaut).
+- **Micro (Mac)** : coupé par défaut ; à allumer ou éteindre quand on veut dans le menu Xpra de la barre des menus
+  (`XPRA_MIC=on` : allumé dès le lancement). Xpra n'a pas de micro à la demande : allumé, le Mac capture en continu.
+  Dans le container, c'est la source PulseAudio par défaut (`Xpra-Mic-Source`), lue aussi en ALSA (`arecord`,
+  PortAudio, sounddevice) ; micro coupé, on lit du silence. Le micro arrive ~5 s après l'allumage.
+- **SSH (Mac)** : sshd dans le container, publié sur `127.0.0.1:2223` (`SSH_PORT` ; `off` pour s'en passer),
+  utilisateur `vscode`, clés seulement (`~/.ssh/authorized_keys` de l'hôte). `~/.ssh` de l'hôte est monté en lecture
+  seule (clés et config pour git/ssh depuis le container). Clé d'hôte de sshd gardée dans
+  `~/.config/devimages/ssh` : même identité d'un lancement à l'autre (arm64 et amd64). Les sessions ont `PATH` (CUDA),
+  `DISPLAY` et le son ; elles s'arrêtent avec `run.sh` (pour un container qui reste : `run.sh arm64 sleep infinity`).
+  `ssh -p 2223 vscode@127.0.0.1` ; depuis le tailnet : `tailscale serve --bg --tcp 2223 tcp://127.0.0.1:2223` (une
+  fois), puis `ssh -p 2223 vscode@<machine>`. Le port 2222 est celui de Forgejo.
+- **Linux** : pas de Xpra. Socket X11 de l'hôte (`DISPLAY`, XWayland compris), GPU passé s'il y en a un (NVIDIA :
+  `--gpus all` avec `NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics`, sans quoi pas d'OpenGL ; Intel/AMD :
+  `/dev/dri`), son par le socket PulseAudio de l'hôte (fourni aussi par PipeWire).
+
+Vérifier : `glxinfo -B` (renderer `llvmpipe` sur Mac, le GPU sur Linux), `glxgears`, `paplay` d'un fichier .wav,
+`arecord -d 5 /tmp/m.wav && aplay /tmp/m.wav` (micro).
+
+Electron dans le container : `--no-sandbox` (pas de namespaces utilisateur dans Docker), et `--disable-gpu` sur Mac.
 
 ## Changer une version
 

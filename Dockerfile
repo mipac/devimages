@@ -8,6 +8,8 @@
 # changent le plus) en dernier, pour ne pas reconstruire les bibliothèques ni CUDA quand ils changent.
 # Base Ubuntu nue (pas l'image devcontainers de Microsoft : ~0,6 Go d'outils inutiles en CI) ; le confort des
 # devcontainers (zsh...) est ajouté par leurs features, sur le poste seulement.
+# Une seule image pour la CI et le poste : la couche affichage et son (install/gui.sh : Xpra, Mesa, PulseAudio) ne
+# sert qu'avec run.sh et ne lance rien sinon.
 ARG UBUNTU_VERSION=24.04
 FROM ubuntu:${UBUNTU_VERSION}
 
@@ -35,9 +37,13 @@ COPY install/cuda.sh /tmp/devimages/install/
 RUN bash /tmp/devimages/install/cuda.sh && rm -rf /var/lib/apt/lists/* /tmp/devimages
 ENV PATH=/usr/local/cuda/bin:${PATH}
 
-# Outils de développement : GoogleTest, fmt, gcovr, clang-format, gh.
+# Outils de développement : GoogleTest, fmt, gcovr, clang-format, gh, OpenSSH (client, serveur non lancé).
 COPY install/dev_tools.sh /tmp/devimages/install/
 RUN bash /tmp/devimages/install/dev_tools.sh && rm -rf /var/lib/apt/lists/* /tmp/devimages
+
+# Affichage (Xpra, Mesa llvmpipe / GPU de l'hôte) et son (PulseAudio). Lancement : run.sh.
+COPY install/gui.sh /tmp/devimages/install/
+RUN bash /tmp/devimages/install/gui.sh && rm -rf /var/lib/apt/lists/* /tmp/devimages
 
 # Python : venv /opt/venv (numpy, scipy, matplotlib, pytest, ruff), versions libres ; en dernier, c'est la couche qui
 # change le plus (nouvelles versions à chaque construction). /opt/venv/bin en tête du PATH : python3 et pip sont
