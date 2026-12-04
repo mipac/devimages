@@ -110,7 +110,16 @@ Electron dans le container : `--no-sandbox` (pas de namespaces utilisateur dans 
 container démarre Xpra et sshd (`postStartCommand` : `devimages-session --daemon`) ; sur le Mac, une fois le
 container ouvert, `./attach.sh 14500` (arm64) ou `./attach.sh 14501` (amd64) affiche les fenêtres et le son, et ferme
 le client quand VS Code arrête le container. SSH : `ssh -p 2223` (arm64) ou `2224` (amd64) `vscode@127.0.0.1`. Pour un
-autre projet : copier le dossier de l'architecture dans son `.devcontainer/`.
+autre projet : reprendre les réglages de `.devcontainer/<arch>/devcontainer.json` dans les siens, avec ses propres
+ports (un écart de 10 par projet, pour que plusieurs devcontainers tournent ensemble ; 2222 est pris par Forgejo) :
+
+| Projet | Xpra arm64 / amd64 | SSH arm64 / amd64 |
+|---|---|---|
+| devimages | 14500 / 14501 | 2223 / 2224 |
+| axplorer | 14510 / 14511 | 2233 / 2234 |
+| suivant | 14520 / 14521 | 2243 / 2244 |
+
+Depuis le tailnet : `tailscale serve --bg --tcp <port SSH> tcp://127.0.0.1:<port SSH>`, une fois par port.
 
 ## Changer une version
 
