@@ -1,7 +1,7 @@
 # Construction et publication des images (image.sh), sur des runners GitHub natifs : ubuntu-24.04 (amd64) et
 # ubuntu-24.04-arm (arm64, gratuits pour un dépôt public). Pas d'émulation : pas de souci LTO / Rosetta.
 #
-# Déclenchement : push sur main qui touche l'image (Dockerfile, install/, versions.sh, image.sh, ce fichier), ou à la
+# Déclenchement : push sur main qui touche l'image (Dockerfile, install/, bin/, versions.sh, image.sh, ce fichier), ou à la
 # main (Actions > image > Run workflow, cases amd64 / arm64).
 # Publication sur ghcr.io/mipac/devimages avec le jeton du workflow (permission packages: write) : le paquet
 # devimages doit donner l'accès en écriture au dépôt devimages (paquet > Package settings > Manage Actions access,
@@ -16,6 +16,7 @@ on:
     paths:
       - Dockerfile
       - install/**
+      - bin/**
       - versions.sh
       - image.sh
       - .github/workflows/image.yml
